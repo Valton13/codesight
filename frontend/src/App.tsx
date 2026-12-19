@@ -7,8 +7,14 @@ import {
   type Overview, type ViewOptions,
 } from './lib/graph';
 
-const API = 'http://127.0.0.1:8000';
-const WS = 'ws://127.0.0.1:8000/ws';
+const DEV_PORTS = new Set(['5173', '4173']);
+const IS_DEV = DEV_PORTS.has(window.location.port);
+const DEV_BACKEND = '127.0.0.1:8000';
+
+const API = IS_DEV ? `http://${DEV_BACKEND}` : '';
+const WS = IS_DEV
+  ? `ws://${DEV_BACKEND}/ws`
+  : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
 
 const SAMPLES = ['Valton13/codesight', 'fastapi/fastapi', 'pallets/flask', 'expressjs/express'];
 

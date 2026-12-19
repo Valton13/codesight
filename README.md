@@ -1,3 +1,11 @@
+---
+title: CodeSight
+sdk: docker
+app_port: 7860
+pinned: false
+license: mit
+short_description: Live code-architecture observatory for any GitHub repo
+---
 # CodeSight
 
 **A live code-architecture observatory.** Point it at any GitHub repository or local folder and it clones, parses, and streams a real-time dependency graph — with symbols, API routes, call edges, impact analysis, risk scoring, and a repo fingerprint — straight to your browser.

@@ -160,7 +160,7 @@ static void writeRecord(std::ofstream &out, const codesight::CppParsedFile &f, b
 
 static int runScan(const std::string &directory, int maxFiles)
 {
-    grpc_client = std::make_unique<codesight::GrpcClient>("localhost:50051");
+    grpc_client = std::make_unique<codesight::GrpcClient>("127.0.0.1:50051");
     codesight::FileFilter filter;
     codesight::Parser parser;
 
