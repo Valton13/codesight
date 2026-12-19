@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.16)
 
 project(codesight VERSION 0.2.0 LANGUAGES C CXX)
 
@@ -8,11 +8,54 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 find_package(Threads REQUIRED)
-find_package(Protobuf CONFIG REQUIRED)
-find_package(gRPC CONFIG REQUIRED)
+
+# ---------------------------------------------------------------------------
+# Dependency resolution that works on BOTH kinds of distro:
+#
+#  - Rolling/source installs ship upstream CMake config files
+#    (ProtobufConfig.cmake, gRPCConfig.cmake).
+#  - Debian/Ubuntu ship only pkg-config .pc files for protobuf, so a
+#    config-only lookup fails there.
+#
+# Strategy: try CONFIG quietly, then fall back to CMake's FindProtobuf module
+# and pkg-config for gRPC. Whichever path succeeds, the rest of this file uses
+# the same imported targets.
+# ---------------------------------------------------------------------------
+find_package(Protobuf CONFIG QUIET)
+if(NOT Protobuf_FOUND)
+    message(STATUS "Protobuf config not found; using CMake's FindProtobuf module")
+    find_package(Protobuf MODULE REQUIRED)
+endif()
+
+if(NOT TARGET protobuf::libprotobuf)
+    add_library(protobuf::libprotobuf INTERFACE IMPORTED)
+    target_include_directories(protobuf::libprotobuf INTERFACE ${Protobuf_INCLUDE_DIRS})
+    target_link_libraries(protobuf::libprotobuf INTERFACE ${Protobuf_LIBRARIES})
+endif()
+
+find_package(gRPC CONFIG QUIET)
+if(NOT gRPC_FOUND)
+    message(STATUS "gRPC config not found; using pkg-config")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GRPCPP REQUIRED IMPORTED_TARGET grpc++)
+    if(NOT TARGET gRPC::grpc++)
+        add_library(gRPC::grpc++ INTERFACE IMPORTED)
+        target_link_libraries(gRPC::grpc++ INTERFACE PkgConfig::GRPCPP)
+    endif()
+endif()
+
+# Resolve the codegen tools explicitly rather than relying on `which` inside
+# generated build rules.
+find_program(PROTOC_EXECUTABLE NAMES protoc REQUIRED)
+find_program(GRPC_CPP_PLUGIN NAMES grpc_cpp_plugin REQUIRED)
+message(STATUS "protoc: ${PROTOC_EXECUTABLE}")
+message(STATUS "grpc_cpp_plugin: ${GRPC_CPP_PLUGIN}")
 
 enable_testing()
 
+# ---------------------------------------------------------------------------
+# tree-sitter runtime
+# ---------------------------------------------------------------------------
 add_library(tree-sitter STATIC
     third_party/tree-sitter/lib/src/lib.c
 )
@@ -56,6 +99,9 @@ set(TS_GRAMMARS
     ts-c ts-cpp ts-go ts-java ts-csharp ts-rust ts-ruby ts-php
 )
 
+# ---------------------------------------------------------------------------
+# Protobuf / gRPC codegen
+# ---------------------------------------------------------------------------
 set(PROTO_FILE "${CMAKE_SOURCE_DIR}/python/proto/codesight.proto")
 set(PROTO_SRC "${CMAKE_BINARY_DIR}/codesight.pb.cc")
 set(PROTO_HDR "${CMAKE_BINARY_DIR}/codesight.pb.h")
@@ -64,16 +110,20 @@ set(GRPC_HDR "${CMAKE_BINARY_DIR}/codesight.grpc.pb.h")
 
 add_custom_command(
     OUTPUT ${PROTO_SRC} ${PROTO_HDR} ${GRPC_SRC} ${GRPC_HDR}
-    COMMAND protobuf::protoc
-    ARGS --grpc_out=${CMAKE_BINARY_DIR}
-         --cpp_out=${CMAKE_BINARY_DIR}
-         -I${CMAKE_SOURCE_DIR}/python/proto
-         --plugin=protoc-gen-grpc=`which grpc_cpp_plugin`
-         ${PROTO_FILE}
+    COMMAND ${PROTOC_EXECUTABLE}
+            --grpc_out=${CMAKE_BINARY_DIR}
+            --cpp_out=${CMAKE_BINARY_DIR}
+            -I${CMAKE_SOURCE_DIR}/python/proto
+            --plugin=protoc-gen-grpc=${GRPC_CPP_PLUGIN}
+            ${PROTO_FILE}
     DEPENDS ${PROTO_FILE}
     COMMENT "Generating protobuf and gRPC code"
+    VERBATIM
 )
 
+# ---------------------------------------------------------------------------
+# Main executable
+# ---------------------------------------------------------------------------
 set(SOURCES
     src/main.cpp
     src/utils/file_filter.cpp
@@ -108,7 +158,7 @@ target_compile_options(codesight PRIVATE
 )
 
 # ---------------------------------------------------------------------------
-# C++ unit tests (parser + file filter). No gRPC / server dependency.
+# Unit tests: parser + file filter only, no gRPC dependency
 # ---------------------------------------------------------------------------
 add_executable(codesight_tests
     tests/cpp/test_parser.cpp

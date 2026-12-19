@@ -1,0 +1,24 @@
+cd ~/codesight
+cat > .dockerignore <<'EOF'
+.git
+.github
+build/
+build-*/
+third_party/
+frontend/node_modules/
+frontend/dist/
+python/venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+logs/
+.repo_cache/
+.pids
+*.o
+*.a
+*.so
+.DS_Store
+EOF
+
+wc -l .dockerignore    # expect 20
