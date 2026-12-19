@@ -1,8 +1,4 @@
----
-title: CodeSight
-emoji: 🔭
-license: mit
----
+
 
 # CodeSight
 
