@@ -108,7 +108,7 @@ export const DEFAULT_OPTIONS: ViewOptions = {
     theme: 'ink',
 };
 
-interface Palette {
+export interface Palette {
     bg: string; line: string;
     file: [string, string]; fn: [string, string];
     ext: [string, string]; route: [string, string]; sym: [string, string];

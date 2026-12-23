@@ -39,7 +39,13 @@ Supported languages: Python, JavaScript, TypeScript, TSX, C, C++, Go, Java, C#, 
 docker run --rm -p 7860:7860 ghcr.io/valton13/codesight:latest
 ```
 
-Then open http://localhost:7860. To enable local-folder scanning in your own instance:
+Then open http://localhost:7860. Or build and run it with Compose (same image, healthcheck included):
+
+```bash
+docker compose up --build
+```
+
+To enable local-folder scanning in your own instance:
 
 ```bash
 docker run --rm -p 7860:7860 -e CODESIGHT_ALLOW_LOCAL=1 \
