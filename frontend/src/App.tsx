@@ -322,7 +322,7 @@ export default function App() {
 
   return (
     <div
-      className={`app-shell ${collapsed ? 'collapsed' : ''} ${immersive ? 'immersive' : ''} theme-${opts.theme}`}
+      className={`app-shell ${collapsed ? 'collapsed' : ''} ${immersive ? 'immersive' : ''} ${drawerNode ? 'has-drawer' : ''} theme-${opts.theme}`}
       style={{ ['--accent' as any]: theme.file[1], ['--accent-2' as any]: theme.line }}
     >
       <div className="bg-grid" aria-hidden />

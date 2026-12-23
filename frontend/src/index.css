@@ -1458,6 +1458,17 @@ input[type='range']:disabled {
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
 }
 
+@media (min-width: 941px) {
+  /* Keep the focus bar clear of the 360px drawer. */
+  .app-shell.has-drawer .focus-bar {
+    left: calc(50% - 180px);
+    max-width: min(920px, calc(100% - 392px));
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px 16px;
+  }
+}
+
 .focus-root {
   display: flex;
   flex-direction: column;
