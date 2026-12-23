@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import DiagramCanvas from './components/DiagramCanvas';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildFocusGraph, buildMermaid, DEFAULT_OPTIONS, getLevels, riskBucket,
   CALLABLE_KINDS, THEMES, TYPE_KINDS,
@@ -8,6 +7,10 @@ import {
 } from './lib/graph';
 
 import { API_BASE, WS_URL } from './lib/config';
+
+// Mermaid is heavy; keep it out of the initial landing-page bundle and load the
+// canvas only once a graph actually exists.
+const DiagramCanvas = lazy(() => import('./components/DiagramCanvas'));
 
 const SAMPLES = ['Valton13/codesight', 'fastapi/fastapi', 'pallets/flask', 'expressjs/express'];
 
@@ -18,11 +21,25 @@ interface Toast {
 interface LogLine { t: string; msg: string; phase: string }
 
 type Tab = 'overview' | 'view' | 'impact' | 'insights';
+const TABS: Tab[] = ['overview', 'view', 'impact', 'insights'];
 
 const IDLE: AnalysisStatus = {
   phase: 'idle', message: 'Paste a GitHub URL or analyze a local folder.',
   repo: null, scanned: 0, error: null,
 };
+
+// Deep-linkable state: ?repo=owner/repo&tab=view&focus=<nodeId>&drawer=<nodeId>
+function readUrlState() {
+  const params = new URLSearchParams(window.location.search);
+  const tabParam = params.get('tab') || '';
+  return {
+    repo: (params.get('repo') || '').trim(),
+    focus: params.get('focus') || null,
+    drawer: params.get('drawer') || null,
+    tab: (TABS as string[]).includes(tabParam) ? tabParam as Tab : 'overview' as Tab,
+  };
+}
+const INITIAL_URL = readUrlState();
 
 export default function App() {
   const [graph, setGraph] = useState<GraphState | null>(null);
@@ -30,20 +47,24 @@ export default function App() {
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [status, setStatus] = useState<AnalysisStatus>(IDLE);
   const [conn, setConn] = useState<'connecting' | 'open' | 'reconnecting'>('connecting');
+  const [synced, setSynced] = useState(false);
   const [opts, setOpts] = useState<ViewOptions>(DEFAULT_OPTIONS);
 
-  const [url, setUrl] = useState('');
+  const [url, setUrl] = useState(() =>
+    INITIAL_URL.repo && !INITIAL_URL.repo.startsWith('/') && !INITIAL_URL.repo.startsWith('~')
+      ? INITIAL_URL.repo : '');
   const [localPath, setLocalPath] = useState('');
   const [log, setLog] = useState<LogLine[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>(INITIAL_URL.tab);
+  const [hidden, setHidden] = useState(false);
 
-  const [drawerId, setDrawerId] = useState<string | null>(null);
+  const [drawerId, setDrawerId] = useState<string | null>(INITIAL_URL.drawer);
   const [sideOpen, setSideOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [immersive, setImmersive] = useState(false);
 
-  const [focusIdState, setFocusId] = useState<string | null>(null);
+  const [focusIdState, setFocusId] = useState<string | null>(INITIAL_URL.focus);
   const [focusDepth, setFocusDepth] = useState(3);
   // Ignore a stale focus id if the node disappears from the graph.
   const focusId = useMemo(
@@ -57,10 +78,11 @@ export default function App() {
   });
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const prevGraph = useRef<GraphState | null>(null);
   const lastUrl = useRef('');
   const toastId = useRef(0);
   const prevPhase = useRef<AnalysisStatus['phase']>('idle');
+  const autoRan = useRef(false);
+  const restoring = useRef(false);
 
   const toast = useCallback((msg: string, kind: Toast['kind'] = 'info',
     action?: () => void, actionLabel?: string) => {
@@ -90,6 +112,7 @@ export default function App() {
           const msg = JSON.parse(event.data);
           if (msg.type === 'graph') {
             setGraph({ nodes: msg.nodes, edges: msg.edges, meta: msg.meta, insights: msg.insights });
+            setSynced(true);
           } else if (msg.type === 'overview') {
             setOverview(msg as Overview);
             setOverviewError(null);
@@ -102,8 +125,13 @@ export default function App() {
             toast('Repository overview unavailable', 'error');
           } else if (msg.type === 'status') {
             if (msg.phase === 'cloning' && prevPhase.current !== 'cloning') {
-              setFocusId(null);
-              setDrawerId(null);
+              // Keep the focus/drawer from a share link while its own repo is loaded.
+              const keepRestored = restoring.current && msg.repo === INITIAL_URL.repo;
+              restoring.current = false;
+              if (!keepRestored) {
+                setFocusId(null);
+                setDrawerId(null);
+              }
             }
             prevPhase.current = msg.phase;
             setStatus(msg);
@@ -133,6 +161,7 @@ export default function App() {
   }, [toast]);
 
   const post = useCallback(async (endpoint: string, body: object, label: string) => {
+    setHidden(false);
     setStatus(cur => ({ ...cur, phase: 'cloning', message: `Preparing ${label}…`, error: null }));
     try {
       const res = await fetch(`${API_BASE}${endpoint}`, {
@@ -187,6 +216,41 @@ export default function App() {
 
   const busy = status.phase === 'cloning' || status.phase === 'scanning';
 
+  // Restore a shared link: if the URL names a repo that is not the server's
+  // current session, analyze it once after the first WebSocket sync.
+  useEffect(() => {
+    if (autoRan.current || !INITIAL_URL.repo || conn !== 'open' || !synced) return;
+    autoRan.current = true;
+    if (graph?.meta.repo === INITIAL_URL.repo) return;
+    if (status.phase === 'cloning' || status.phase === 'scanning') {
+      toast('Another analysis is running — try the shared link again in a moment.', 'info');
+      return;
+    }
+    restoring.current = true;
+    if (INITIAL_URL.repo.startsWith('/') || INITIAL_URL.repo.startsWith('~')) {
+      // oxlint-disable-next-line react/set-state-in-effect -- one-shot restore of a shared link
+      post('/analyze/local', { path: INITIAL_URL.repo }, INITIAL_URL.repo);
+    } else {
+      // oxlint-disable-next-line react/set-state-in-effect -- one-shot restore of a shared link
+      analyze(INITIAL_URL.repo);
+    }
+  }, [conn, synced, graph, status.phase, post, analyze, toast]);
+
+  // Keep the address bar in sync so the current view can be shared or reloaded.
+  useEffect(() => {
+    if (!synced) return;
+    const params = new URLSearchParams();
+    const repo = graph?.meta.repo;
+    if (repo) params.set('repo', repo);
+    if (tab !== 'overview') params.set('tab', tab);
+    if (focusId) params.set('focus', focusId);
+    if (drawerId) params.set('drawer', drawerId);
+    const qs = params.toString();
+    const next = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (next !== current) window.history.replaceState(null, '', next);
+  }, [synced, graph?.meta.repo, tab, focusId, drawerId]);
+
   const levels = useMemo(
     () => (graph && focusId ? getLevels(graph, focusId, direction) : null),
     [graph, focusId, direction],
@@ -202,15 +266,15 @@ export default function App() {
     return buildFocusGraph(graph, focusId, depth, levels);
   }, [graph, focusId, levels, focusDepth]);
 
-  const displayGraph = focusGraph || graph;
+  const displayGraph = hidden ? null : focusGraph || graph;
+  const tooBig = (displayGraph?.nodes.length || 0) > 320;
 
   const effectiveOpts = useMemo(() => {
-    const tooBig = (displayGraph?.nodes.length || 0) > 320;
     return {
       ...opts,
       symbolFilter: tooBig && opts.symbolFilter === 'all' ? 'types' as const : opts.symbolFilter,
     };
-  }, [opts, displayGraph]);
+  }, [opts, tooBig]);
 
   const rendered = useMemo(() => {
     if (!displayGraph?.nodes.length) return null;
@@ -260,6 +324,7 @@ export default function App() {
   );
 
   const enterFocus = useCallback((id: string) => {
+    setHidden(false);
     setFocusId(id); setDrawerId(id); setFocusDepth(3);
     setOpts(cur => ({ ...cur, direction: 'LR', groupFolders: false }));
     setTab('impact');
@@ -282,10 +347,11 @@ export default function App() {
   const set = <K extends keyof ViewOptions>(key: K, value: ViewOptions[K]) =>
     setOpts(cur => ({ ...cur, [key]: value }));
 
-  const clearGraph = () => {
-    prevGraph.current = graph;
-    setGraph(null); setOverview(null); setFocusId(null); setDrawerId(null);
-    toast('Graph cleared', 'info', () => setGraph(prevGraph.current), 'Undo');
+  // Client-side hide: the backend keeps the session, but updates/reconnects
+  // won't pop the graph back until the user shows it or starts a new analysis.
+  const hideGraph = () => {
+    setHidden(true); setFocusId(null); setDrawerId(null);
+    toast('Graph hidden', 'info', () => setHidden(false), 'Undo');
   };
 
   const theme = THEMES[opts.theme];
@@ -295,7 +361,7 @@ export default function App() {
 
   return (
     <div
-      className={`app-shell ${collapsed ? 'collapsed' : ''} ${immersive ? 'immersive' : ''}`}
+      className={`app-shell ${collapsed ? 'collapsed' : ''} ${immersive ? 'immersive' : ''} theme-${opts.theme}`}
       style={{ ['--accent' as any]: theme.file[1], ['--accent-2' as any]: theme.line }}
     >
       <div className="bg-grid" aria-hidden />
@@ -493,13 +559,21 @@ export default function App() {
 
               <div className="control-row">
                 <span>Symbols</span>
-                <select value={opts.symbolFilter}
+                <select value={effectiveOpts.symbolFilter}
                   onChange={e => set('symbolFilter', e.target.value as ViewOptions['symbolFilter'])}>
                   <option value="none">Files only</option>
                   <option value="types">+ Types</option>
-                  <option value="all">+ Methods</option>
+                  <option value="all" disabled={tooBig}>+ Methods</option>
                 </select>
               </div>
+              {tooBig && (
+                <p className="hint" title="Large graphs are capped to keep layout and rendering responsive">
+                  Large graph ({displayGraph?.nodes.length} nodes) — method nodes are limited.
+                </p>
+              )}
+              {displayGraph && rendered && (
+                <p className="hint">Showing {rendered.visible} of {displayGraph.nodes.length} nodes.</p>
+              )}
 
               <div className="control-row">
                 <span>Color by</span>
@@ -568,7 +642,7 @@ export default function App() {
 
               <div className="btn-row">
                 <button className="btn ghost" onClick={() => setOpts(DEFAULT_OPTIONS)}>Reset</button>
-                <button className="btn ghost danger" onClick={clearGraph} disabled={!graph}>Clear</button>
+                <button className="btn ghost danger" onClick={hideGraph} disabled={!graph || hidden} title="Hide the graph in this tab (the server keeps the session)">Hide</button>
               </div>
 
               <div className="legend">
@@ -584,7 +658,7 @@ export default function App() {
             <section className="card">
               <h3>Impact analysis</h3>
               {!focusRoot ? (
-                <p className="dim">Click any file node to trace what it depends on and what depends on it.</p>
+                <p className="dim">Click any file node to trace its import dependencies (and importers) up to a chosen depth.</p>
               ) : (
                 <>
                   <div className="repo-name">{focusRoot.label}</div>
@@ -614,10 +688,14 @@ export default function App() {
                   )}
 
                   {impact && (
-                    <div className={`risk-badge risk-${riskBucket(impact.maxRisk)}`}>
+                    <div className={`risk-badge risk-${riskBucket(impact.maxRisk)}`}
+                      title="Highest file risk in the visible subgraph (depth-limited, import edges only)">
                       blast radius risk {Math.round(impact.maxRisk * 100)}%
                     </div>
                   )}
+                  <p className="hint">
+                    Traces direct import edges only; risk is the highest file risk in this depth-limited subgraph.
+                  </p>
 
                   <div className="chain-list">
                     {chainByLevel.map(([level, nodes]) => (
@@ -733,19 +811,21 @@ export default function App() {
                     : 'Connecting to backend… first load after idle can take a moment.'}
                 </div>
               ) : busy && <div className="streaming-badge">streaming updates…</div>}
-              <DiagramCanvas
-                code={rendered.code}
-                idMap={rendered.idMap}
-                fitKey={`${meta?.repo ?? ''}|${focusId ?? ''}|${focusDepth}|${direction}|${effectiveOpts.direction}|${effectiveOpts.symbolFilter}|${effectiveOpts.showExternals}|${effectiveOpts.groupFolders}`}
-                theme={opts.theme}
-                fontSize={opts.fontSize}
-                nodeSpacing={opts.nodeSpacing}
-                rankSpacing={opts.rankSpacing}
-                immersive={immersive}
-                onToggleImmersive={() => setImmersive(v => !v)}
-                onNodeClick={handleNodeClick}
-                onToast={toast}
-              />
+              <Suspense fallback={<div className="canvas-message">Loading diagram engine…</div>}>
+                <DiagramCanvas
+                  code={rendered.code}
+                  idMap={rendered.idMap}
+                  fitKey={`${meta?.repo ?? ''}|${focusId ?? ''}|${focusDepth}|${direction}|${effectiveOpts.direction}|${effectiveOpts.symbolFilter}|${effectiveOpts.showExternals}|${effectiveOpts.groupFolders}`}
+                  theme={opts.theme}
+                  fontSize={opts.fontSize}
+                  nodeSpacing={opts.nodeSpacing}
+                  rankSpacing={opts.rankSpacing}
+                  immersive={immersive}
+                  onToggleImmersive={() => setImmersive(v => !v)}
+                  onNodeClick={handleNodeClick}
+                  onToast={toast}
+                />
+              </Suspense>
 
               {focusId && focusRoot && (
                 <div className="focus-bar" onPointerDown={e => e.stopPropagation()}>
@@ -789,6 +869,16 @@ export default function App() {
                   <h2>{status.phase === 'cloning' ? 'Preparing repository' : 'Parsing with C++ engine'}</h2>
                   <p>{status.message}</p>
                 </div>
+              ) : hidden && graph?.nodes.length ? (
+                <>
+                  <h1>Graph hidden.</h1>
+                  <p className="hero-sub">
+                    The analysis is still loaded. Show it again, or start a new one from the bar above.
+                  </p>
+                  <div className="samples">
+                    <button className="sample-chip" onClick={() => setHidden(false)}>Show graph</button>
+                  </div>
+                </>
               ) : (
                 <>
                   {conn !== 'open' && (

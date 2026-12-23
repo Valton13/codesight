@@ -36,6 +36,8 @@ export default function DiagramCanvas({
     const svg = rendered?.markup ?? '';
     const [transform, setTransform] = useState({ x: 40, y: 40, scale: 1 });
     const drag = useRef({ active: false, moved: 0, px: 0, py: 0 });
+    const pointers = useRef<Map<number, { x: number; y: number }>>(new Map());
+    const pinch = useRef<{ dist: number; midX: number; midY: number } | null>(null);
     const renderQueue = useRef<Promise<void>>(Promise.resolve());
     const lastFitKey = useRef<string | null>(null);
     const configKey = `${theme}|${fontSize}|${nodeSpacing}|${rankSpacing}`;
@@ -144,24 +146,72 @@ export default function DiagramCanvas({
     }, [svg, idMap, onNodeClick]);
 
     const onPointerDown = (event: React.PointerEvent) => {
-        // Do not capture the pointer yet: capturing on pointerdown retargets the
-        // following `click` to the canvas, which breaks clicking diagram nodes.
-        drag.current = { active: true, moved: 0, px: event.clientX, py: event.clientY };
+        const target = event.currentTarget as Element;
+        pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (pointers.current.size === 1) {
+            // Do not capture the pointer yet: capturing on pointerdown retargets
+            // the following `click` to the canvas, which breaks clicking nodes.
+            drag.current = { active: true, moved: 0, px: event.clientX, py: event.clientY };
+            pinch.current = null;
+        } else if (pointers.current.size === 2) {
+            drag.current.active = false;
+            const [a, b] = [...pointers.current.values()];
+            const rect = target.getBoundingClientRect();
+            pinch.current = {
+                dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+                midX: (a.x + b.x) / 2 - rect.left,
+                midY: (a.y + b.y) / 2 - rect.top,
+            };
+            for (const id of pointers.current.keys()) {
+                if (!target.hasPointerCapture(id)) target.setPointerCapture(id);
+            }
+        }
     };
     const onPointerMove = (event: React.PointerEvent) => {
+        if (!pointers.current.has(event.pointerId)) return;
+        pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        const target = event.currentTarget as Element;
+        // Two-finger pinch: zoom around the midpoint and pan with its movement.
+        if (pointers.current.size >= 2 && pinch.current) {
+            const [a, b] = [...pointers.current.values()];
+            const rect = target.getBoundingClientRect();
+            const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+            const midX = (a.x + b.x) / 2 - rect.left;
+            const midY = (a.y + b.y) / 2 - rect.top;
+            const factor = dist / pinch.current.dist;
+            const dx = midX - pinch.current.midX, dy = midY - pinch.current.midY;
+            pinch.current = { dist, midX, midY };
+            setTransform(current => {
+                const nextScale = Math.max(0.12, Math.min(5, current.scale * factor));
+                const ratio = nextScale / current.scale;
+                return {
+                    scale: nextScale,
+                    x: midX - (midX - current.x) * ratio + dx,
+                    y: midY - (midY - current.y) * ratio + dy,
+                };
+            });
+            return;
+        }
         if (!drag.current.active) return;
         const dx = event.clientX - drag.current.px, dy = event.clientY - drag.current.py;
         drag.current.moved += Math.abs(dx) + Math.abs(dy);
         drag.current.px = event.clientX; drag.current.py = event.clientY;
         if (drag.current.moved <= 5) return;
-        const target = event.currentTarget as Element;
         if (!target.hasPointerCapture(event.pointerId)) target.setPointerCapture(event.pointerId);
         setTransform(current => ({ ...current, x: current.x + dx, y: current.y + dy }));
     };
     const onPointerUp = (event: React.PointerEvent) => {
-        drag.current.active = false;
+        pointers.current.delete(event.pointerId);
         const target = event.currentTarget as Element;
         if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+        if (pointers.current.size < 2) pinch.current = null;
+        if (pointers.current.size === 0) {
+            drag.current.active = false;
+        } else {
+            // One finger left after a pinch: continue panning, but suppress a click.
+            const p = [...pointers.current.values()][0];
+            drag.current = { active: true, moved: 10, px: p.x, py: p.y };
+        }
     };
 
     const zoomBy = (factor: number) => {
@@ -250,15 +300,7 @@ export default function DiagramCanvas({
                 <button className="tool-btn" onClick={copyCode}>Copy</button>
             </div>
 
-            <div
-                style={{
-                    position: 'absolute', left: 14, bottom: 14, zIndex: 20, pointerEvents: 'none',
-                    display: 'flex', flexDirection: 'column', gap: 5,
-                    background: 'rgba(11,18,32,0.85)', border: '1px solid #1d2b45',
-                    borderRadius: 10, padding: '9px 12px', backdropFilter: 'blur(8px)',
-                    fontFamily: '"IBM Plex Mono", monospace', fontSize: 10.5, color: '#8fa3bf',
-                }}
-            >
+            <div className="edge-legend">
                 {EDGE_LEGEND.map(item => (
                     <div key={item.key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <svg width="30" height="6" aria-hidden>
