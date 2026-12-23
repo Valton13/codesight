@@ -287,20 +287,20 @@ export default function DiagramCanvas({
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
         >
-            <div className="canvas-tools" onPointerDown={e => e.stopPropagation()}>
-                <button className="tool-btn" title="Zoom in" onClick={() => zoomBy(1.25)}>+</button>
-                <button className="tool-btn" title="Zoom out" onClick={() => zoomBy(0.8)}>−</button>
+            <div className="canvas-tools" role="toolbar" aria-label="Diagram controls" onPointerDown={e => e.stopPropagation()}>
+                <button className="tool-btn" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>+</button>
+                <button className="tool-btn" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>−</button>
                 <button className="tool-btn" title="Fit to view" onClick={fit}>Fit</button>
-                <span className="zoom-label">{Math.round(transform.scale * 100)}%</span>
-                <span className="tool-sep" />
-                <button className="tool-btn" onClick={onToggleImmersive}>{immersive ? 'Exit wide' : 'Wide view'}</button>
-                <span className="tool-sep" />
-                <button className="tool-btn" onClick={exportSVG}>SVG</button>
-                <button className="tool-btn" onClick={exportPNG}>PNG</button>
-                <button className="tool-btn" onClick={copyCode}>Copy</button>
+                <span className="zoom-label" aria-label={`Zoom ${Math.round(transform.scale * 100)} percent`}>{Math.round(transform.scale * 100)}%</span>
+                <span className="tool-sep" aria-hidden />
+                <button className="tool-btn" aria-pressed={immersive} onClick={onToggleImmersive}>{immersive ? 'Exit wide' : 'Wide view'}</button>
+                <span className="tool-sep" aria-hidden />
+                <button className="tool-btn" aria-label="Export diagram as SVG" onClick={exportSVG}>SVG</button>
+                <button className="tool-btn" aria-label="Export diagram as PNG" onClick={exportPNG}>PNG</button>
+                <button className="tool-btn" aria-label="Copy Mermaid source" onClick={copyCode}>Copy</button>
             </div>
 
-            <div className="edge-legend">
+            <div className="edge-legend" role="note" aria-label="Edge legend">
                 {EDGE_LEGEND.map(item => (
                     <div key={item.key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <svg width="30" height="6" aria-hidden>

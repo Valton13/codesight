@@ -78,6 +78,7 @@ export default function App() {
   });
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const lastUrl = useRef('');
   const toastId = useRef(0);
   const prevPhase = useRef<AnalysisStatus['phase']>('idle');
@@ -213,6 +214,36 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [focusId, drawerId, immersive]);
+
+  // Move keyboard focus into the node drawer when it opens and restore it on close.
+  useEffect(() => {
+    if (!drawerId) return;
+    const el = drawerRef.current;
+    if (!el) return;
+    const previous = document.activeElement as HTMLElement | null;
+    el.focus({ preventScroll: true });
+    return () => {
+      if (previous && document.contains(previous)) previous.focus({ preventScroll: true });
+    };
+  }, [drawerId]);
+
+  const onDrawerKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return;
+    const focusables = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ));
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || active === event.currentTarget)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   const busy = status.phase === 'cloning' || status.phase === 'scanning';
 
@@ -369,7 +400,8 @@ export default function App() {
       <div className="bg-glow glow-b" aria-hidden />
 
       <header className="topbar">
-        <button className="hamburger" onClick={() => setSideOpen(o => !o)} aria-label="Toggle controls">
+        <button className="hamburger" onClick={() => setSideOpen(o => !o)}
+          aria-label={sideOpen ? 'Close controls' : 'Open controls'} aria-expanded={sideOpen} aria-controls="sidebar">
           <span /><span /><span />
         </button>
 
@@ -389,6 +421,7 @@ export default function App() {
           <input
             ref={inputRef}
             className="url-input"
+            aria-label="GitHub repository URL or owner/repo"
             placeholder="https://github.com/owner/repo  —  press / to focus"
             value={url}
             onChange={e => setUrl(e.target.value)}
@@ -400,12 +433,15 @@ export default function App() {
         </form>
 
         <button className="icon-btn collapse-btn" onClick={() => setCollapsed(v => !v)}
-          title={collapsed ? 'Show panels' : 'Hide panels'}>
+          title={collapsed ? 'Show panels' : 'Hide panels'}
+          aria-label={collapsed ? 'Show panels' : 'Hide panels'}
+          aria-expanded={!collapsed} aria-controls="sidebar">
           {collapsed ? '›' : '‹'}
         </button>
 
         <div
           className={`status-pill ${conn !== 'open' ? 'phase-connecting' : `phase-${status.phase}`}`}
+          role="status" aria-live="polite"
           title={conn === 'open' ? 'Connected to backend' : 'Backend connection is not ready'}
         >
           <span className="dot" />
@@ -427,9 +463,9 @@ export default function App() {
       )}
 
       <div className="layout">
-        {sideOpen && <div className="side-overlay" onClick={() => setSideOpen(false)} />}
+        {sideOpen && <div className="side-overlay" onClick={() => setSideOpen(false)} aria-hidden />}
 
-        <aside className={`sidebar ${sideOpen ? 'open' : ''}`}>
+        <aside id="sidebar" className={`sidebar ${sideOpen ? 'open' : ''}`} aria-label="Analysis panels">
           <section className="card repo-card">
             <h3>Repository</h3>
             <div className="repo-name">{meta?.repo || status.repo || 'No repository analyzed'}</div>
@@ -442,14 +478,17 @@ export default function App() {
             {busy && <div className="scan-bar"><span /></div>}
           </section>
 
-          <div className="tabs">
+          <div className="tabs" role="tablist" aria-label="Analysis sections">
             {(['overview', 'view', 'impact', 'insights'] as Tab[]).map(t => (
-              <button key={t} className={`tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>
+              <button key={t} id={`tab-${t}`} role="tab" aria-selected={tab === t}
+                aria-controls={`panel-${t}`} className={`tab ${tab === t ? 'active' : ''}`}
+                onClick={() => setTab(t)}>
                 {t}
               </button>
             ))}
           </div>
 
+          <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
           {tab === 'overview' && (
             <>
               <section className="card">
@@ -458,7 +497,8 @@ export default function App() {
                   e.preventDefault();
                   if (localPath.trim()) post('/analyze/local', { path: localPath.trim() }, localPath.trim());
                 }}>
-                  <input className="text-input" placeholder="/path/to/project"
+                  <input id="local-path" className="text-input" aria-label="Local folder path"
+                    placeholder="/path/to/project"
                     value={localPath} onChange={e => setLocalPath(e.target.value)} spellCheck={false} />
                   <button className="btn ghost" type="submit" disabled={busy}>Scan</button>
                 </form>
@@ -558,8 +598,8 @@ export default function App() {
               <h3>Graph controls</h3>
 
               <div className="control-row">
-                <span>Symbols</span>
-                <select value={effectiveOpts.symbolFilter}
+                <label htmlFor="opt-symbols">Symbols</label>
+                <select id="opt-symbols" value={effectiveOpts.symbolFilter}
                   onChange={e => set('symbolFilter', e.target.value as ViewOptions['symbolFilter'])}>
                   <option value="none">Files only</option>
                   <option value="types">+ Types</option>
@@ -576,8 +616,8 @@ export default function App() {
               )}
 
               <div className="control-row">
-                <span>Color by</span>
-                <select value={opts.colorMode}
+                <label htmlFor="opt-color">Color by</label>
+                <select id="opt-color" value={opts.colorMode}
                   onChange={e => set('colorMode', e.target.value as ViewOptions['colorMode'])}>
                   <option value="type">Node type</option>
                   <option value="risk">Risk heatmap</option>
@@ -606,8 +646,8 @@ export default function App() {
               </label>
 
               <div className="control-row">
-                <span>Layout</span>
-                <select value={opts.direction}
+                <label htmlFor="opt-layout">Layout</label>
+                <select id="opt-layout" value={opts.direction}
                   onChange={e => set('direction', e.target.value as 'TD' | 'LR')}>
                   <option value="TD">Top → down</option>
                   <option value="LR">Left → right</option>
@@ -615,8 +655,8 @@ export default function App() {
               </div>
 
               <div className="control-row">
-                <span>Palette</span>
-                <select value={opts.theme}
+                <label htmlFor="opt-palette">Palette</label>
+                <select id="opt-palette" value={opts.theme}
                   onChange={e => set('theme', e.target.value as ViewOptions['theme'])}>
                   <option value="ink">Deep ink</option>
                   <option value="ember">Ember</option>
@@ -625,18 +665,18 @@ export default function App() {
               </div>
 
               <div className="control-row range-row">
-                <span>Font {opts.fontSize}px</span>
-                <input type="range" min={10} max={22} value={opts.fontSize}
+                <label htmlFor="opt-font">Font {opts.fontSize}px</label>
+                <input id="opt-font" type="range" min={10} max={22} value={opts.fontSize}
                   onChange={e => set('fontSize', +e.target.value)} />
               </div>
               <div className="control-row range-row">
-                <span>Node gap {opts.nodeSpacing}</span>
-                <input type="range" min={10} max={90} value={opts.nodeSpacing}
+                <label htmlFor="opt-node-gap">Node gap {opts.nodeSpacing}</label>
+                <input id="opt-node-gap" type="range" min={10} max={90} value={opts.nodeSpacing}
                   onChange={e => set('nodeSpacing', +e.target.value)} />
               </div>
               <div className="control-row range-row">
-                <span>Rank gap {opts.rankSpacing}</span>
-                <input type="range" min={20} max={140} value={opts.rankSpacing}
+                <label htmlFor="opt-rank-gap">Rank gap {opts.rankSpacing}</label>
+                <input id="opt-rank-gap" type="range" min={20} max={140} value={opts.rankSpacing}
                   onChange={e => set('rankSpacing', +e.target.value)} />
               </div>
 
@@ -662,9 +702,10 @@ export default function App() {
               ) : (
                 <>
                   <div className="repo-name">{focusRoot.label}</div>
-                  <div className="seg">
+                  <div className="seg" role="group" aria-label="Traversal direction">
                     {(['down', 'up', 'both'] as FocusDirection[]).map(d => (
                       <button key={d} className={`seg-btn ${direction === d ? 'active' : ''}`}
+                        aria-pressed={direction === d}
                         onClick={() => setDirection(d)}>
                         {d === 'down' ? 'Depends on' : d === 'up' ? 'Used by' : 'Both'}
                       </button>
@@ -672,8 +713,8 @@ export default function App() {
                   </div>
 
                   <div className="control-row range-row">
-                    <span>Depth {focusDepth >= 10 ? 'All' : focusDepth} / max {maxLevel}</span>
-                    <input type="range" min={1} max={10} value={focusDepth}
+                    <label htmlFor="impact-depth">Depth {focusDepth >= 10 ? 'All' : focusDepth} / max {maxLevel}</label>
+                    <input id="impact-depth" type="range" min={1} max={10} value={focusDepth}
                       disabled={maxLevel === 0}
                       onChange={e => setFocusDepth(+e.target.value)} />
                   </div>
@@ -771,10 +812,11 @@ export default function App() {
               </section>
             </>
           )}
+          </div>
 
           <section className="card">
             <h3>Activity</h3>
-            <div className="log">
+            <div className="log" role="log" aria-live="off" aria-label="Activity log">
               {log.length === 0 && <div className="log-line dim">Waiting for events…</div>}
               {log.map((l, i) => (
                 <div key={i} className={`log-line lp-${l.phase}`}><span>{l.t}</span>{l.msg}</div>
@@ -835,17 +877,19 @@ export default function App() {
                     </span>
                     <b>{focusRoot.label}</b>
                   </div>
-                  <div className="seg small">
+                  <div className="seg small" role="group" aria-label="Traversal direction">
                     {(['down', 'up', 'both'] as FocusDirection[]).map(d => (
                       <button key={d} className={`seg-btn ${direction === d ? 'active' : ''}`}
+                        aria-pressed={direction === d}
+                        aria-label={d === 'down' ? 'Depends on' : d === 'up' ? 'Used by' : 'Both directions'}
                         onClick={() => setDirection(d)}>
                         {d === 'down' ? '↓' : d === 'up' ? '↑' : '↕'}
                       </button>
                     ))}
                   </div>
                   <div className="focus-depth">
-                    <span>Depth</span>
-                    <input type="range" min={1} max={10} value={focusDepth}
+                    <label htmlFor="focus-depth">Depth</label>
+                    <input id="focus-depth" type="range" min={1} max={10} value={focusDepth}
                       disabled={maxLevel === 0}
                       onChange={e => setFocusDepth(+e.target.value)} />
                     <b>{focusDepth >= 10 ? 'All' : focusDepth}</b>
@@ -911,11 +955,12 @@ export default function App() {
       </div>
 
       {drawerNode && (
-        <div className="drawer">
+        <div className="drawer" ref={drawerRef} role="dialog" aria-label={`${drawerNode.type}: ${drawerNode.label}`}
+          tabIndex={-1} onKeyDown={onDrawerKeyDown}>
           <div className="drawer-head">
             <span className={`type-badge tb-${drawerNode.type}`}>{drawerNode.type}</span>
             <b>{drawerNode.label}</b>
-            <button className="tool-btn" onClick={() => setDrawerId(null)}>✕</button>
+            <button className="tool-btn" onClick={() => setDrawerId(null)} aria-label="Close details">✕</button>
           </div>
           <div className="drawer-body">
             {drawerNode.type === 'file' ? (
@@ -980,9 +1025,9 @@ export default function App() {
         </div>
       )}
 
-      <div className="toasts">
+      <div className="toasts" role="region" aria-label="Notifications" aria-live="polite">
         {toasts.map(t => (
-          <div key={t.id} className={`toast toast-${t.kind}`}>
+          <div key={t.id} className={`toast toast-${t.kind}`} role={t.kind === 'error' ? 'alert' : 'status'}>
             {t.msg}
             {t.action && (
               <button className="toast-action" onClick={() => {
