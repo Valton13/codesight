@@ -7,6 +7,9 @@ build-*/
 third_party/
 frontend/node_modules/
 frontend/dist/
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
 python/venv/
 venv/
 __pycache__/

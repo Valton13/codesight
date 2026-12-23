@@ -45,10 +45,16 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Frontend dependencies
-        run: cd frontend && (npm ci || npm install)
+        run: cd frontend && npm ci
+
+      - name: Frontend unit tests
+        run: cd frontend && npm test
 
       - name: Frontend typecheck + build
         run: cd frontend && npm run build
+
+      - name: Frontend lint
+        run: cd frontend && npm run lint

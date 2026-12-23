@@ -121,9 +121,38 @@ button {
 .app-shell {
   position: relative;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   isolation: isolate;
+  background: var(--ink-900);
+}
+
+/* Full-app palettes matching the graph palettes in lib/graph.ts. */
+.app-shell.theme-ember {
+  --ink-950: #0b0604;
+  --ink-900: #120a06;
+  --ink-800: #1b1009;
+  --ink-700: #26170d;
+  --ink-600: #332013;
+  --line: #3a2418;
+  --line-bright: #5a3a26;
+  --text: #f3e9dd;
+  --muted: #c2a68f;
+  --dim: #8f7763;
+}
+
+.app-shell.theme-forest {
+  --ink-950: #04100a;
+  --ink-900: #06110c;
+  --ink-800: #0a1b13;
+  --ink-700: #0f261b;
+  --ink-600: #163525;
+  --line: #1c3a2a;
+  --line-bright: #2a5740;
+  --text: #e4f2ea;
+  --muted: #9bb8a8;
+  --dim: #6d8a7a;
 }
 
 .bg-grid {
@@ -132,8 +161,8 @@ button {
   z-index: 0;
   pointer-events: none;
   background-image:
-    linear-gradient(rgba(59, 130, 246, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(59, 130, 246, 0.05) 1px, transparent 1px);
+    linear-gradient(color-mix(in srgb, var(--accent-2) 6%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--accent-2) 6%, transparent) 1px, transparent 1px);
   background-size: 34px 34px;
   mask-image: radial-gradient(ellipse at 50% 40%, black 30%, transparent 85%);
   -webkit-mask-image: radial-gradient(ellipse at 50% 40%, black 30%, transparent 85%);
@@ -382,7 +411,11 @@ button {
 .sample-chip:focus-visible,
 .tab:focus-visible,
 .seg-btn:focus-visible,
-.icon-btn:focus-visible {
+.icon-btn:focus-visible,
+.fn-list button:focus-visible,
+.toast-action:focus-visible,
+select:focus-visible,
+input[type='range']:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -437,13 +470,15 @@ button {
 }
 
 .phase-cloning,
-.phase-scanning {
+.phase-scanning,
+.phase-connecting {
   color: var(--amber);
   border-color: color-mix(in srgb, var(--amber) 40%, var(--line));
 }
 
 .phase-cloning .dot,
-.phase-scanning .dot {
+.phase-scanning .dot,
+.phase-connecting .dot {
   animation: pulse 1s ease-in-out infinite;
 }
 
@@ -889,7 +924,8 @@ button {
   gap: 4px;
 }
 
-.range-row span {
+.range-row span,
+.range-row label {
   font-size: 11px;
   color: var(--dim);
 }
@@ -1255,6 +1291,28 @@ input[type='range']:disabled {
   transform-origin: 0 0;
   width: max-content;
   will-change: transform;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.edge-legend {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 20;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: color-mix(in srgb, var(--ink-800) 86%, transparent);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
 }
 
 .diagram-svg svg {
@@ -1398,6 +1456,17 @@ input[type='range']:disabled {
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+@media (min-width: 941px) {
+  /* Keep the focus bar clear of the 360px drawer. */
+  .app-shell.has-drawer .focus-bar {
+    left: calc(50% - 180px);
+    max-width: min(920px, calc(100% - 392px));
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px 16px;
+  }
 }
 
 .focus-root {
@@ -1607,6 +1676,10 @@ input[type='range']:disabled {
   animation: slide-in 0.25s ease both;
 }
 
+.drawer:focus {
+  outline: none;
+}
+
 .drawer-head {
   display: flex;
   align-items: center;
@@ -1686,6 +1759,32 @@ input[type='range']:disabled {
 .trace-btn {
   width: 100%;
   margin: 4px 0 8px;
+}
+
+.conn-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: calc(100% - 24px);
+  text-align: center;
+  font-size: 11px;
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 12%, var(--ink-800));
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line));
+  padding: 5px 12px;
+  border-radius: 999px;
+}
+
+.empty-hero .conn-banner {
+  position: static;
+  transform: none;
+  margin-bottom: 18px;
+}
+
+.error-text {
+  color: var(--red);
 }
 
 /* --------------------------------------------------------------------------

@@ -108,7 +108,7 @@ export const DEFAULT_OPTIONS: ViewOptions = {
     theme: 'ink',
 };
 
-interface Palette {
+export interface Palette {
     bg: string; line: string;
     file: [string, string]; fn: [string, string];
     ext: [string, string]; route: [string, string]; sym: [string, string];
@@ -156,7 +156,16 @@ export function edgeKind(edge: GraphEdge, byId: Map<string, GraphNode>): EdgeKin
     return byId.get(edge.to)?.type === 'external' ? 'dependency' : 'import';
 }
 
-const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, "'").replace(/\n/g, ' ');
+// Node labels come from repository file/symbol names (untrusted). Encode HTML
+// entities so a name can neither close the quoted Mermaid label nor inject
+// markup into the rendered SVG.
+const esc = (s: string) => s
+  .replace(/&/g, '&amp;')
+  .replace(/"/g, '&quot;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/\\/g, '\\\\')
+  .replace(/\r?\n/g, ' ');
 
 export function getLevels(
     graph: GraphState, rootId: string, direction: FocusDirection,
