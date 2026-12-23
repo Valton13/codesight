@@ -52,3 +52,6 @@ jobs:
 
       - name: Frontend typecheck + build
         run: cd frontend && npm run build
+
+      - name: Frontend lint
+        run: cd frontend && npm run lint

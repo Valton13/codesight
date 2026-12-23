@@ -7,14 +7,7 @@ import {
   type Overview, type ViewOptions,
 } from './lib/graph';
 
-const DEV_PORTS = new Set(['5173', '4173']);
-const IS_DEV = DEV_PORTS.has(window.location.port);
-const DEV_BACKEND = '127.0.0.1:8000';
-
-const API = IS_DEV ? `http://${DEV_BACKEND}` : '';
-const WS = IS_DEV
-  ? `ws://${DEV_BACKEND}/ws`
-  : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
+import { API_BASE, WS_URL } from './lib/config';
 
 const SAMPLES = ['Valton13/codesight', 'fastapi/fastapi', 'pallets/flask', 'expressjs/express'];
 
@@ -34,7 +27,9 @@ const IDLE: AnalysisStatus = {
 export default function App() {
   const [graph, setGraph] = useState<GraphState | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
   const [status, setStatus] = useState<AnalysisStatus>(IDLE);
+  const [conn, setConn] = useState<'connecting' | 'open' | 'reconnecting'>('connecting');
   const [opts, setOpts] = useState<ViewOptions>(DEFAULT_OPTIONS);
 
   const [url, setUrl] = useState('');
@@ -48,8 +43,13 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [immersive, setImmersive] = useState(false);
 
-  const [focusId, setFocusId] = useState<string | null>(null);
+  const [focusIdState, setFocusId] = useState<string | null>(null);
   const [focusDepth, setFocusDepth] = useState(3);
+  // Ignore a stale focus id if the node disappears from the graph.
+  const focusId = useMemo(
+    () => (focusIdState && graph?.nodes.some(n => n.id === focusIdState) ? focusIdState : null),
+    [focusIdState, graph],
+  );
   const [direction, setDirection] = useState<FocusDirection>('down');
 
   const [recent, setRecent] = useState<string[]>(() => {
@@ -60,6 +60,7 @@ export default function App() {
   const prevGraph = useRef<GraphState | null>(null);
   const lastUrl = useRef('');
   const toastId = useRef(0);
+  const prevPhase = useRef<AnalysisStatus['phase']>('idle');
 
   const toast = useCallback((msg: string, kind: Toast['kind'] = 'info',
     action?: () => void, actionLabel?: string) => {
@@ -72,10 +73,18 @@ export default function App() {
     let alive = true;
     let ws: WebSocket | null = null;
     let timer: number | undefined;
+    let attempt = 0;
+    let hasConnected = false;
 
     const connect = () => {
       if (!alive) return;
-      ws = new WebSocket(WS);
+      if (!hasConnected) setConn('connecting');
+      ws = new WebSocket(WS_URL);
+      ws.onopen = () => {
+        attempt = 0;
+        hasConnected = true;
+        setConn('open');
+      };
       ws.onmessage = event => {
         try {
           const msg = JSON.parse(event.data);
@@ -83,9 +92,20 @@ export default function App() {
             setGraph({ nodes: msg.nodes, edges: msg.edges, meta: msg.meta, insights: msg.insights });
           } else if (msg.type === 'overview') {
             setOverview(msg as Overview);
+            setOverviewError(null);
           } else if (msg.type === 'overview_reset') {
             setOverview(null);
+            setOverviewError(null);
+          } else if (msg.type === 'overview_error') {
+            setOverview(null);
+            setOverviewError(msg.error || 'Overview unavailable');
+            toast('Repository overview unavailable', 'error');
           } else if (msg.type === 'status') {
+            if (msg.phase === 'cloning' && prevPhase.current !== 'cloning') {
+              setFocusId(null);
+              setDrawerId(null);
+            }
+            prevPhase.current = msg.phase;
             setStatus(msg);
             setLog(cur => {
               const line = { t: new Date().toLocaleTimeString(), msg: msg.message, phase: msg.phase };
@@ -97,7 +117,14 @@ export default function App() {
           }
         } catch { /* ignore malformed frames */ }
       };
-      ws.onclose = () => { if (alive) timer = window.setTimeout(connect, 2500); };
+      ws.onclose = () => {
+        if (!alive) return;
+        setConn('reconnecting');
+        // Exponential backoff (capped) + jitter so a sleeping backend can wake up.
+        const delay = Math.min(10000, 1000 * 2 ** Math.min(attempt, 4)) + Math.floor(Math.random() * 400);
+        attempt += 1;
+        timer = window.setTimeout(connect, delay);
+      };
       ws.onerror = () => ws?.close();
     };
 
@@ -105,25 +132,20 @@ export default function App() {
     return () => { alive = false; clearTimeout(timer); ws?.close(); };
   }, [toast]);
 
-  useEffect(() => {
-    if (status.phase === 'cloning') { setFocusId(null); setDrawerId(null); }
-  }, [status.phase]);
-
-  useEffect(() => {
-    if (graph && focusId && !graph.nodes.some(n => n.id === focusId)) setFocusId(null);
-  }, [graph, focusId]);
-
   const post = useCallback(async (endpoint: string, body: object, label: string) => {
     setStatus(cur => ({ ...cur, phase: 'cloning', message: `Preparing ${label}…`, error: null }));
     try {
-      const res = await fetch(`${API}${endpoint}`, {
+      const res = await fetch(`${API_BASE}${endpoint}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setStatus(cur => ({ ...cur, phase: 'error', error: data.detail || `HTTP ${res.status}` }));
-        toast(data.detail || `Request failed (${res.status})`, 'error');
+        const msg = data.detail || (res.status >= 500
+          ? 'The backend is unavailable right now. It may still be waking up — try again in a moment.'
+          : `Request failed (${res.status})`);
+        setStatus(cur => ({ ...cur, phase: 'error', error: msg }));
+        toast(msg, 'error');
         return;
       }
       if (data.repo && endpoint.includes('github')) {
@@ -135,8 +157,9 @@ export default function App() {
       }
       setSideOpen(false);
     } catch {
-      setStatus(cur => ({ ...cur, phase: 'error', error: 'Backend unreachable on port 8000.' }));
-      toast('Backend unreachable on port 8000', 'error');
+      const msg = 'Could not reach the backend. Check your connection and try again.';
+      setStatus(cur => ({ ...cur, phase: 'error', error: msg }));
+      toast(msg, 'error');
     }
   }, [toast]);
 
@@ -315,13 +338,18 @@ export default function App() {
           {collapsed ? '›' : '‹'}
         </button>
 
-        <div className={`status-pill phase-${status.phase}`}>
+        <div
+          className={`status-pill ${conn !== 'open' ? 'phase-connecting' : `phase-${status.phase}`}`}
+          title={conn === 'open' ? 'Connected to backend' : 'Backend connection is not ready'}
+        >
           <span className="dot" />
-          {status.phase === 'idle' && 'Idle'}
-          {status.phase === 'cloning' && 'Preparing'}
-          {status.phase === 'scanning' && `Scanning ${status.scanned}`}
-          {status.phase === 'ready' && 'Live'}
-          {status.phase === 'error' && 'Error'}
+          {conn === 'connecting' && 'Connecting…'}
+          {conn === 'reconnecting' && 'Reconnecting…'}
+          {conn === 'open' && status.phase === 'idle' && 'Idle'}
+          {conn === 'open' && status.phase === 'cloning' && 'Preparing'}
+          {conn === 'open' && status.phase === 'scanning' && `Scanning ${status.scanned}`}
+          {conn === 'open' && status.phase === 'ready' && 'Live'}
+          {conn === 'open' && status.phase === 'error' && 'Error'}
         </div>
       </header>
 
@@ -442,12 +470,18 @@ export default function App() {
               ) : (
                 <section className="card">
                   <h3>Overview</h3>
-                  <p className="dim">Analyze a repository to see languages, frameworks, entry points and commands.</p>
-                  <div className="chips">
-                    {SAMPLES.map(s => (
-                      <button key={s} className="chip" onClick={() => { setUrl(s); analyze(s); }}>{s}</button>
-                    ))}
-                  </div>
+                  {overviewError ? (
+                    <p className="hint error-text">Overview unavailable: {overviewError}</p>
+                  ) : (
+                    <>
+                      <p className="dim">Analyze a repository to see languages, frameworks, entry points and commands.</p>
+                      <div className="chips">
+                        {SAMPLES.map(s => (
+                          <button key={s} className="chip" onClick={() => { setUrl(s); analyze(s); }}>{s}</button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </section>
               )}
             </>
@@ -692,10 +726,17 @@ export default function App() {
 
           {rendered ? (
             <>
-              {busy && <div className="streaming-badge">streaming updates…</div>}
+              {conn !== 'open' ? (
+                <div className="conn-banner" role="status">
+                  {conn === 'reconnecting'
+                    ? 'Connection lost — reconnecting…'
+                    : 'Connecting to backend… first load after idle can take a moment.'}
+                </div>
+              ) : busy && <div className="streaming-badge">streaming updates…</div>}
               <DiagramCanvas
                 code={rendered.code}
                 idMap={rendered.idMap}
+                fitKey={`${meta?.repo ?? ''}|${focusId ?? ''}|${focusDepth}|${direction}|${effectiveOpts.direction}|${effectiveOpts.symbolFilter}|${effectiveOpts.showExternals}|${effectiveOpts.groupFolders}`}
                 theme={opts.theme}
                 fontSize={opts.fontSize}
                 nodeSpacing={opts.nodeSpacing}
@@ -750,6 +791,13 @@ export default function App() {
                 </div>
               ) : (
                 <>
+                  {conn !== 'open' && (
+                    <div className="conn-banner" role="status">
+                      {conn === 'reconnecting'
+                        ? 'Connection lost — reconnecting…'
+                        : 'Waking the backend… first load after idle can take a moment.'}
+                    </div>
+                  )}
                   <h1>Understand any codebase.</h1>
                   <p className="hero-sub">
                     Analyze a GitHub repository or local folder. CodeSight extracts symbols,

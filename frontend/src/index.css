@@ -437,13 +437,15 @@ button {
 }
 
 .phase-cloning,
-.phase-scanning {
+.phase-scanning,
+.phase-connecting {
   color: var(--amber);
   border-color: color-mix(in srgb, var(--amber) 40%, var(--line));
 }
 
 .phase-cloning .dot,
-.phase-scanning .dot {
+.phase-scanning .dot,
+.phase-connecting .dot {
   animation: pulse 1s ease-in-out infinite;
 }
 
@@ -1686,6 +1688,32 @@ input[type='range']:disabled {
 .trace-btn {
   width: 100%;
   margin: 4px 0 8px;
+}
+
+.conn-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: calc(100% - 24px);
+  text-align: center;
+  font-size: 11px;
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 12%, var(--ink-800));
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line));
+  padding: 5px 12px;
+  border-radius: 999px;
+}
+
+.empty-hero .conn-banner {
+  position: static;
+  transform: none;
+  margin-bottom: 18px;
+}
+
+.error-text {
+  color: var(--red);
 }
 
 /* --------------------------------------------------------------------------

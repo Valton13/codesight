@@ -5,6 +5,7 @@ import { THEMES, type ThemeKey } from '../lib/graph';
 interface Props {
     code: string;
     idMap: Record<string, string>;
+    fitKey: string;
     theme: ThemeKey;
     fontSize: number;
     nodeSpacing: number;
@@ -25,16 +26,18 @@ const EDGE_LEGEND: Array<{ key: string; label: string; dash: string; width: numb
 ];
 
 export default function DiagramCanvas({
-    code, idMap, theme, fontSize, nodeSpacing, rankSpacing,
+    code, idMap, fitKey, theme, fontSize, nodeSpacing, rankSpacing,
     immersive, onToggleImmersive, onNodeClick, onToast,
 }: Props) {
     const canvasRef = useRef<HTMLDivElement>(null);
     const innerRef = useRef<HTMLDivElement>(null);
-    const [svg, setSvg] = useState('');
+    const [rendered, setRendered] = useState<{ markup: string; key: string } | null>(null);
     const [renderError, setRenderError] = useState('');
+    const svg = rendered?.markup ?? '';
     const [transform, setTransform] = useState({ x: 40, y: 40, scale: 1 });
     const drag = useRef({ active: false, moved: 0, px: 0, py: 0 });
     const renderQueue = useRef<Promise<void>>(Promise.resolve());
+    const lastFitKey = useRef<string | null>(null);
     const configKey = `${theme}|${fontSize}|${nodeSpacing}|${rankSpacing}`;
 
     useEffect(() => {
@@ -44,7 +47,7 @@ export default function DiagramCanvas({
             const t = THEMES[theme];
             mermaid.initialize({
                 startOnLoad: false,
-                securityLevel: 'loose',
+                securityLevel: 'strict',
                 theme: 'base',
                 fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
                 themeVariables: {
@@ -58,17 +61,17 @@ export default function DiagramCanvas({
                     clusterBorder: 'rgba(148,163,184,0.25)',
                     edgeLabelBackground: t.bg,
                 },
-                flowchart: { useMaxWidth: false, htmlLabels: true, curve: 'basis', nodeSpacing, rankSpacing },
+                flowchart: { useMaxWidth: false, htmlLabels: false, curve: 'basis', nodeSpacing, rankSpacing },
             });
             try {
                 const { svg: output } = await mermaid.render(`cs-${Date.now()}`, code);
-                if (!cancelled) { setSvg(output); setRenderError(''); }
+                if (!cancelled) { setRendered({ markup: output, key: fitKey }); setRenderError(''); }
             } catch (error: any) {
                 if (!cancelled) setRenderError(error?.message || 'Diagram render failed');
             }
         });
         return () => { cancelled = true; };
-    }, [code, configKey, theme, fontSize, nodeSpacing, rankSpacing]);
+    }, [code, configKey, fitKey, theme, fontSize, nodeSpacing, rankSpacing]);
 
     const fit = useCallback(() => {
         const canvas = canvasRef.current;
@@ -82,7 +85,14 @@ export default function DiagramCanvas({
         setTransform({ x: (cw - width * scale) / 2, y: (ch - height * scale) / 2, scale });
     }, []);
 
-    useLayoutEffect(() => { if (svg) fit(); }, [svg, fit]);
+    // Fit automatically only when the rendered graph/focus/layout changes, not on
+    // every same-view streaming update, so pan/zoom is not snapped back.
+    useLayoutEffect(() => {
+        if (!rendered) return;
+        if (lastFitKey.current === rendered.key) return;
+        lastFitKey.current = rendered.key;
+        fit();
+    }, [rendered, fit]);
 
     useEffect(() => {
         const element = canvasRef.current;
@@ -125,7 +135,8 @@ export default function DiagramCanvas({
             if (drag.current.moved > 5) return;
             const group = (event.target as Element).closest('g.node');
             if (!group) return;
-            const match = (group.getAttribute('id') || '').match(/^flowchart-(n\d+)-\d+$/);
+            // Mermaid prefixes node ids with the render id (e.g. cs-<ts>-flowchart-n0-0).
+            const match = (group.getAttribute('id') || '').match(/flowchart-(n\d+)-\d+$/);
             if (match && reverse[match[1]]) onNodeClick(reverse[match[1]]);
         };
         root.addEventListener('click', handler);
@@ -133,17 +144,25 @@ export default function DiagramCanvas({
     }, [svg, idMap, onNodeClick]);
 
     const onPointerDown = (event: React.PointerEvent) => {
+        // Do not capture the pointer yet: capturing on pointerdown retargets the
+        // following `click` to the canvas, which breaks clicking diagram nodes.
         drag.current = { active: true, moved: 0, px: event.clientX, py: event.clientY };
-        (event.currentTarget as Element).setPointerCapture(event.pointerId);
     };
     const onPointerMove = (event: React.PointerEvent) => {
         if (!drag.current.active) return;
         const dx = event.clientX - drag.current.px, dy = event.clientY - drag.current.py;
         drag.current.moved += Math.abs(dx) + Math.abs(dy);
         drag.current.px = event.clientX; drag.current.py = event.clientY;
+        if (drag.current.moved <= 5) return;
+        const target = event.currentTarget as Element;
+        if (!target.hasPointerCapture(event.pointerId)) target.setPointerCapture(event.pointerId);
         setTransform(current => ({ ...current, x: current.x + dx, y: current.y + dy }));
     };
-    const onPointerUp = () => { drag.current.active = false; };
+    const onPointerUp = (event: React.PointerEvent) => {
+        drag.current.active = false;
+        const target = event.currentTarget as Element;
+        if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+    };
 
     const zoomBy = (factor: number) => {
         const element = canvasRef.current;
